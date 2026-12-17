@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#08090b">
+<title>N5CR4 Pop-up</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #08090b;
+    --panel: #141518;
+    --panel-2: #1d1e20;
+    --gold: #dab867;
+    --text: #f4f1e9;
+    --muted: #a7a39a;
+    --border: #403722;
+    --danger: #ea7777;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 28px 16px;
+    background: radial-gradient(circle at top, #19170f 0, var(--bg) 42rem);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main {
+    width: min(100%, 560px);
+    margin: 0 auto;
+    padding: 24px;
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    background: rgba(20,21,24,.96);
+    box-shadow: 0 20px 70px #0009;
+  }
+  .brand { color: var(--gold); font-size: 12px; font-weight: 800; letter-spacing: .2em; }
+  h1 { margin: 7px 0 5px; font-size: clamp(23px, 6vw, 32px); }
+  p { color: var(--muted); line-height: 1.8; font-size: 14px; }
+  .preview {
+    display: none;
+    width: 100%;
+    max-height: 300px;
+    object-fit: contain;
+    margin: 18px 0;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: #090a0c;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 18px 0;
+  }
+  .meta span {
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 20px; }
+  button, a.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: 10px 17px;
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    background: var(--panel-2);
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  button.primary, a.primary { border-color: var(--gold); background: var(--gold); color: #111; }
+  button.stop { border-color: #713b3b; color: var(--danger); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  #destination { display: none; }
+  #status { min-height: 24px; margin-top: 14px; color: var(--gold); font-size: 13px; }
+  .note { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 11px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">N5CR4 / POP-UP ENGINE</div>
+  <h1 id="title">N5CR4 Pop-up</h1>
+  <p>تم تجهيز السيناريو. اضغط بدء لعرض نوافذ التنبيه الأصلية في المتصفح. لا يظهر أي عداد داخل نافذة التنبيه.</p>
+  <img id="preview" class="preview" alt="معاينة الصورة المرفقة">
+  <div class="meta">
+    <span id="count">عدد التنبيهات: —</span>
+    <span id="pause">الفاصل: —</span>
+  </div>
+  <div class="actions">
+    <button id="start" class="primary" type="button">بدء السيناريو</button>
+    <button id="stop" class="stop" type="button" disabled>إيقاف</button>
+    <a id="destination" class="button" rel="noopener noreferrer" target="_blank">فتح الوجهة</a>
+  </div>
+  <div id="status" role="status" aria-live="polite"></div>
+  <p class="note">تتحكم إعدادات المتصفح في شكل نافذة التنبيه. قد يمنع المتصفح بعض التنبيهات المتتابعة؛ يمكن إيقاف التسلسل من زر الإيقاف بين النوافذ أو بإغلاق الصفحة.</p>
+</main>
+<script>
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const queryParams = new URLSearchParams(location.search);
+  const fragmentParams = new URLSearchParams(location.hash.startsWith('#') ? location.hash.slice(1) : location.hash);
+  // New links use #payload=... so large payloads never reach the Pages server.
+  // Keep query-string parsing for compatibility with previously generated links.
+  const params = fragmentParams.has('payload') ? fragmentParams : queryParams;
+  const MAX_ALERTS = 30;
+  const MAX_MESSAGE_LENGTH = 500;
+
+  function decodePayload(encoded) {
+    const base64 = String(encoded || '').replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - base64.length % 4) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  }
+
+  function normalizeDestination(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    try {
+      const candidate = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`;
+      const parsed = new URL(candidate);
+      return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname
+        ? parsed.href
+        : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function readConfiguration() {
+    // Never silently display the generic welcome scenario when a generated
+    // fragment exists but its payload key is malformed or incorrectly encoded.
+    if (location.hash && !fragmentParams.has('payload') && !queryParams.has('payload')) {
+      throw new Error('الرابط يحتوي على بيانات غير مفهومة. أعد إنشاء الرابط من التطبيق بعد تحديثه.');
+    }
+    if (params.has('payload')) {
+      const payload = decodePayload(params.get('payload'));
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('بيانات السيناريو غير صالحة.');
+      }
+      return payload;
+    }
+    const messages = (params.get('messages') || params.get('message') || 'مرحباً بك!')
+      .split('|').map((message) => message.trim()).filter(Boolean);
+    return {
+      name: params.get('name') || 'N5CR4 Pop-up',
+      messages,
+      repeat: params.get('repeat') || messages[messages.length - 1] || 'تنبيه!',
+      count: Number(params.get('count') || messages.length || 1),
+      pause: Number(params.get('pause') || 0),
+      url: params.get('url') || '',
+      image: ''
+    };
+  }
+
+  let config;
+  try {
+    config = readConfiguration();
+  } catch (error) {
+    $('title').textContent = 'تعذر تحميل السيناريو';
+    $('status').textContent = error.message || 'بيانات الرابط غير صالحة.';
+    $('start').disabled = true;
+    return;
+  }
+
+  const messages = Array.isArray(config.messages)
+    ? config.messages.map((message) => String(message).trim())
+        .filter((message) => message.length > 0)
+        .map((message) => message.slice(0, MAX_MESSAGE_LENGTH))
+        .slice(0, MAX_ALERTS)
+    : [];
+  const repeatMessage = String(config.repeat || messages[messages.length - 1] || 'تنبيه!')
+    .slice(0, MAX_MESSAGE_LENGTH);
+  const requestedCount = Number(config.count);
+  const total = Number.isFinite(requestedCount)
+    ? Math.max(1, Math.min(MAX_ALERTS, Math.floor(requestedCount)))
+    : Math.max(1, Math.min(MAX_ALERTS, messages.length || 1));
+  const requestedPause = Number(config.pause);
+  const pauseMs = Number.isFinite(requestedPause)
+    ? Math.max(0, Math.min(5, Math.floor(requestedPause))) * 1000
+    : 0;
+  const destinationUrl = normalizeDestination(config.url);
+
+  $('title').textContent = String(config.name || 'N5CR4 Pop-up').slice(0, 60);
+  $('count').textContent = `عدد التنبيهات: ${total}`;
+  $('pause').textContent = `الفاصل: ${pauseMs / 1000} ثانية`;
+  if (destinationUrl) {
+    $('destination').href = destinationUrl;
+  }
+
+  const imageData = String(config.image || '');
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageData) && imageData.length <= 70000) {
+    $('preview').src = imageData;
+    $('preview').style.display = 'block';
+  }
+
+  const sequence = config.messageMode === 1 || messages.length === 0
+    ? [repeatMessage]
+    : messages;
+  let currentIndex = 0;
+  let running = false;
+  let timer = null;
+
+  function messageAt(index) {
+    return sequence[index] || repeatMessage || 'تنبيه!';
+  }
+
+  function setRunning(value) {
+    running = value;
+    $('start').disabled = value;
+    $('stop').disabled = !value;
+  }
+
+  function finish() {
+    setRunning(false);
+    $('status').textContent = 'اكتمل السيناريو.';
+    if (destinationUrl) $('destination').style.display = 'inline-flex';
+  }
+
+  function showNextAlert() {
+    if (!running) return;
+    if (currentIndex >= total) {
+      finish();
+      return;
+    }
+    try {
+      // يبقى نص الرسالة وحده داخل نافذة alert، بلا عداد أو ترقيم.
+      window.alert(messageAt(currentIndex));
+    } catch (_) {
+      setRunning(false);
+      $('status').textContent = 'رفض المتصفح عرض نافذة التنبيه.';
+      return;
+    }
+    currentIndex += 1;
+    if (currentIndex >= total) {
+      finish();
+      return;
+    }
+    // فترة قصيرة بين النوافذ تسمح بإيقاف التسلسل من زر الإيقاف.
+    timer = window.setTimeout(showNextAlert, Math.max(350, pauseMs));
+  }
+
+  $('start').addEventListener('click', () => {
+    if (running) return;
+    window.clearTimeout(timer);
+    currentIndex = 0;
+    $('destination').style.display = 'none';
+    $('status').textContent = 'يعمل السيناريو…';
+    setRunning(true);
+    // أول نافذة تظهر ضمن نقرة المستخدم لتوافق سياسات المتصفحات.
+    showNextAlert();
+  });
+
+  $('stop').addEventListener('click', () => {
+    window.clearTimeout(timer);
+    setRunning(false);
+    $('status').textContent = 'تم إيقاف السيناريو.';
+  });
+
+  window.addEventListener('pagehide', () => {
+    window.clearTimeout(timer);
+    setRunning(false);
+  });
+})();
+</script>
+</body>
+</html>
